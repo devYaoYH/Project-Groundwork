@@ -121,14 +121,14 @@ def test_turn_staging_dedup_does_not_commit_twice():
     )
     recorder = TurnRecorder(invocation, claims, Capabilities(), stage_turn)
     tool = HURRICANE_TOOLS[0]
-    turn = {"actions": [{"kind": "evacuate", "zones": [3]}, {"kind": "dm", "to": 2, "text": "hi", "share": True}]}
+    turn = {"actions": [{"kind": "evacuate", "zones": [3]}, {"kind": "memo", "text": "hi", "share": True}]}
     assert recorder.call(tool, turn, "id").status == "accepted"
     assert recorder.call(tool, turn, "id").status == "accepted"
     assert recorder.call(tool, {"actions": [{"kind": "pass"}]}, "id").code == "call_id_conflict"
     assert recorder.call(tool, {"actions": [{"kind": "pass"}]}, "second").code == "already_submitted"
     records = [r for r in recorder.close() if "action" in r]
     assert records == [{"action": {"actions": [{"kind": "evacuate", "zones": [3]},
-                                               {"kind": "dm", "to": 2, "text": "hi", "share": True}]}}]
+                                               {"kind": "memo", "text": "hi", "share": True}]}}]
 
 
 def test_remote_custom_identity_is_shared_by_agent_and_environment():

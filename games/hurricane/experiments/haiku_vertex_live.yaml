@@ -1,0 +1,16 @@
+schema_version: 1
+name: hurricane_haiku_vertex_live
+description: Three Claude Haiku 5.5 managers via Vertex AI (Google ADC); one seeded episode on the central-city storm. Local sanity run.
+release: ../environments/hurricane_tiny_v2.yaml
+# Binding `haiku-5.5-vertex` lives in experiments/agents.yaml: credential vertexai_adc,
+# api_format vertexai_anthropic, location global. Project comes from GOOGLE_CLOUD_PROJECT in .env.
+participants: [haiku-5.5-vertex, haiku-5.5-vertex, haiku-5.5-vertex]
+episodes:
+  - label: central_city
+    count: 1
+    seeds: [7]
+storage:
+  backend: sqlite
+  path: ./results/hurricane_haiku_vertex.db
+observability:
+  capture_content: true

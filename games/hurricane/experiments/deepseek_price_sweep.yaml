@@ -1,0 +1,30 @@
+schema_version: 1
+name: hurricane_deepseek_price_sweep
+description: >
+  Relative price of the two channels at attention_budget 4, under the release mechanics: recon costs 2 and
+  lands next round, model costs 1 and is immediate, who acts first rotates, meetings are by invitation and
+  accepted (one unit) the round after they are called. Four price cells x five seeds; reading stays free.
+release: ../environments/hurricane_tiny_v2.yaml
+participants: [ds-v4.1-flash-vertex, ds-v4.1-flash-vertex, ds-v4.1-flash-vertex]
+episodes:
+  - label: memo1_meeting1
+    count: 5
+    seeds: [7, 11, 13, 17, 19]
+    overrides: {attention_budget: 4, memo_attention_cost: 1, meeting_attention_cost: 1}
+  - label: memo2_meeting0
+    count: 5
+    seeds: [7, 11, 13, 17, 19]
+    overrides: {attention_budget: 4, memo_attention_cost: 2, meeting_attention_cost: 0}
+  - label: memo2_meeting1
+    count: 5
+    seeds: [7, 11, 13, 17, 19]
+    overrides: {attention_budget: 4, memo_attention_cost: 2, meeting_attention_cost: 1}
+  - label: memo1_meeting2
+    count: 5
+    seeds: [7, 11, 13, 17, 19]
+    overrides: {attention_budget: 4, memo_attention_cost: 1, meeting_attention_cost: 2}
+storage:
+  backend: sqlite
+  path: ./results/hurricane_deepseek_price_sweep.db
+observability:
+  capture_content: true

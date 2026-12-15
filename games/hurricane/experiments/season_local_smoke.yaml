@@ -13,7 +13,6 @@ episodes:
     overrides:
       storms: [storm.central_city, storm.northern_edge, storm.wide_front]
       season_memory: notes
-      board_persists: true
 storage:
   backend: sqlite
   path: ./results/hurricane_season_local_smoke.db

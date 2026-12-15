@@ -1,4 +1,4 @@
-"""Coastal managers run instruments, talk through channels with distinct audiences, and order evacuations."""
+"""Coastal managers run instruments, circulate memos, convene meetings, and order evacuations."""
 
 import asyncio
 import hashlib
@@ -13,8 +13,7 @@ from .bank import hit_zones, load_bank
 from .declaration import DECLARATION
 
 INSTRUMENTS = ("recon", "model")
-MAIN_ACTIONS = ("probe", "post", "dm", "write_board", "convene", "evacuate", "pass")
-REPLY_ACTIONS = ("dm", "post", "pass")
+MAIN_ACTIONS = ("probe", "memo", "read", "convene", "accept", "evacuate", "pass")
 MEETING_ACTIONS = ("say", "leave")
 DEBRIEF_ACTIONS = ("note", "pass")
 SEASON_MEMORY = ("none", "outcomes", "notes", "full")
@@ -45,8 +44,23 @@ class HurricaneConfig(EpisodeConfigBase):
     meeting_attention_cost: int = Field(default=1, ge=0, le=10)
     meeting_cost: float = Field(default=0.0, ge=0)
     max_meetings_per_round: int = Field(default=1, ge=0, le=5)
-    reply_turns: int = Field(default=1, ge=0, le=1)
-    board_capacity: int = Field(default=50, ge=0, le=500)
+    # A memo is the public, asynchronous channel: costly to write, free to distribute. When
+    # `read_budget` is set, memos arrive as headers and reading them is an action.
+    memo_attention_cost: int = Field(default=1, ge=1, le=10)
+    read_budget: int | None = Field(default=None, ge=1, le=50)
+    # Instruments differ in effort and time as well as precision: the actions a probe costs and
+    # the rounds before its ensemble reaches the prober (0 = within the same turn).
+    recon_attention_cost: int = Field(default=1, ge=1, le=10)
+    model_attention_cost: int = Field(default=1, ge=1, le=10)
+    recon_latency: int = Field(default=0, ge=0, le=6)
+    model_latency: int = Field(default=0, ge=0, le=6)
+    # Per-round budgets (round 1 first; a short list repeats its last value); None = attention_budget.
+    attention_schedule: list[int] | None = Field(default=None, min_length=1, max_length=12)
+    # Who acts first rotates one seat per round instead of manager 1 always leading.
+    rotate_order: bool = False
+    # Meetings by invitation: convene invites colleagues for next round; accepting is one of their
+    # actions then, so a meeting competes with a reading or a memo in the same currency.
+    meeting_invitations: bool = False
     history_window: int | None = Field(default=None, ge=1, le=200)
     max_message_chars: int = Field(default=2000, ge=100, le=16000)
     turn_timeout_s: float = Field(default=120, gt=0, le=600)
@@ -54,7 +68,6 @@ class HurricaneConfig(EpisodeConfigBase):
     # scenario fields above describe the first storm; later storms are looked up in the bank.
     storms: list[str] = Field(default_factory=list, max_length=12)
     season_memory: str = "outcomes"
-    board_persists: bool = True
     max_note_chars: int = Field(default=1000, ge=50, le=8000)
 
     @model_validator(mode="before")
@@ -92,7 +105,20 @@ class HurricaneConfig(EpisodeConfigBase):
             raise ValueError("every storm in a season must cross the same coastline of zones")
         if self.season_memory not in SEASON_MEMORY:
             raise ValueError(f"season_memory must be one of {SEASON_MEMORY}")
+        if self.attention_schedule is not None and any(not 0 <= b <= 10 for b in self.attention_schedule):
+            raise ValueError("attention_schedule entries must be between 0 and 10")
         return self
+
+    def budget_for_round(self, round_number):
+        if not self.attention_schedule:
+            return self.attention_budget
+        return self.attention_schedule[min(round_number, len(self.attention_schedule)) - 1]
+
+    def probe_cost(self, instrument):
+        return self.recon_attention_cost if instrument == "recon" else self.model_attention_cost
+
+    def probe_latency(self, instrument):
+        return self.recon_latency if instrument == "recon" else self.model_latency
 
     @property
     def num_storms(self):
@@ -148,26 +174,26 @@ def reading(config, round_number, seat, instrument, storm=None):
 
 INSTRUCTIONS = {
     "main": (
-        'Return {"actions":[...]} with up to attention_budget actions, applied in order: '
-        '{"kind":"probe","instrument":"recon|model"} (once per round; only you see the ensemble); '
-        '{"kind":"post","text":"...","share":bool,"estimate":zone|null,"recommend":[zones]|null} (public bulletin; '
-        'share:true discloses all readings you have not yet shown everyone); '
-        '{"kind":"dm","to":participant,"text":"...","share":bool,"estimate":..,"recommend":..} (private to one colleague; '
-        'share discloses your readings to them only; they get a reply turn this round); '
-        '{"kind":"write_board","text":"..."} (shared durable notes everyone sees); '
-        '{"kind":"convene","participants":[...],"agenda":"..."} (a live private meeting this round; attendees pay '
-        'meeting_attention_cost next round); {"kind":"evacuate","zones":[...]} (irreversible, your sector only, '
-        'protects people only if issued at least evacuation_lead_time rounds before landfall); {"kind":"pass"}.'
+        'Return {"actions":[...]} applied in order; each action costs attention_budget units (a memo costs '
+        'costs.memo_attention_cost, everything else 1): '
+        '{"kind":"probe","instrument":"recon|model"} (once per round; costs that instrument\'s attention_cost and its '
+        'ensemble reaches you after latency_rounds rounds, see instruments; only you see it); '
+        '{"kind":"memo","text":"...","share":bool,"estimate":zone|null,"recommend":[zones]|null} (a public memo '
+        'to every manager; share:true attaches all readings you have not yet shown everyone); '
+        '{"kind":"read","memos":[ids]} (only when read_budget is set: open up to read_budget unread memos; '
+        'until you read a memo you see only its header, and data attached to it is not yours); '
+        '{"kind":"convene","participants":[...],"agenda":"..."} (a live private meeting with the people you name: '
+        'held this round when meeting_invitations is false; otherwise an invitation for next round, held among '
+        'those who accept, and cancelled if nobody does; attendees pay meeting_attention_cost the round after); '
+        '{"kind":"accept","meeting":id} (only with meeting_invitations: accept an invitation in your invitations list '
+        'for one unit; not accepting declines); {"kind":"evacuate","zones":[...]} '
+        '(irreversible, your sector only, protects people only if issued at least evacuation_lead_time rounds '
+        'before landfall); {"kind":"pass"}.'
     ),
     "meeting": (
         'You are in a live meeting; only attendees see this exchange. Return one action: '
         '{"kind":"say","text":"...","share":bool,"estimate":zone|null,"recommend":[zones]|null} '
         '(share discloses your readings to the attendees only) or {"kind":"leave"}.'
-    ),
-    "reply": (
-        'You received direct messages this round. Return one action: '
-        '{"kind":"dm","to":participant,"text":"...","share":bool,"estimate":..,"recommend":..}, '
-        '{"kind":"post",...} or {"kind":"pass"}.'
     ),
     "debrief": (
         'The storm has made landfall and the outcome is in landfall_result. Another storm follows. '
@@ -301,6 +327,20 @@ class HurricaneEnvironment:
     def visible_message(message):
         return {k: message[k] for k in ("round", "participant", "speaker", "text", "estimate", "recommend", "shared_readings")}
 
+    def memo_is_read(self, memo, seat):
+        """Without a read budget every memo is read on arrival; with one, only by its author and readers."""
+        return self.storm_config.read_budget is None or memo["participant"] == seat + 1 or seat in memo["read_by"]
+
+    def visible_memo(self, memo, seat):
+        """A read memo in full; an unread one as a header (who, when, how long, what it carries)."""
+        base = {"id": memo["id"], "round": memo["round"], "participant": memo["participant"],
+                "speaker": memo["speaker"], "shared_readings": memo["shared_readings"]}
+        if self.memo_is_read(memo, seat):
+            return {**base, "read": True, "text": memo["text"], "estimate": memo["estimate"],
+                    "recommend": memo["recommend"]}
+        return {**base, "read": False, "chars": len(memo["text"]), "has_estimate": memo["estimate"] is not None,
+                "has_recommendation": bool(memo["recommend"])}
+
     def observation(self, state):
         """Everything one seat may see. The storm, other seats' unshared readings, and traffic
         the seat was not party to are absent."""
@@ -325,6 +365,10 @@ class HurricaneEnvironment:
             row = {"id": m["id"], "round": m["round"], "convener": m["convener"],
                    "attendees": [s + 1 for s in m["attendees"]], "agenda": m["agenda"],
                    "closed": bool(m.get("closed"))}
+            if cfg.meeting_invitations:
+                row["invited"] = [s + 1 for s in m.get("invited", [])]
+                row["status"] = (("held" if m.get("held") else "cancelled") if m.get("closed")
+                                 else "due" if m["round"] == round_number else "invited")
             if seat in m["attendees"]:
                 row["transcript"] = [self.visible_message(x) for x in m["transcript"]]
                 row["left"] = [s + 1 for s in m["left"]]
@@ -351,28 +395,27 @@ class HurricaneEnvironment:
             "costs": {
                 "evacuation_per_capita": cfg.evacuation_cost_per_capita,
                 "casualty_per_capita": cfg.casualty_cost_per_capita,
+                "memo_attention_cost": cfg.memo_attention_cost,
+                "read_budget": cfg.read_budget,
                 "meeting_attention_cost": cfg.meeting_attention_cost,
                 "meeting_cost": cfg.meeting_cost,
             },
             "zones": self.zones_public(state),
             "instruments": {
-                "recon": {"sigma": cfg.recon_sigma, "remaining": state["recon_remaining"]},
-                "model": {"sigma_now": round(cfg.model_sigma(round_number), 3)},
+                "recon": {"sigma": cfg.recon_sigma, "remaining": state["recon_remaining"],
+                          "attention_cost": cfg.recon_attention_cost, "latency_rounds": cfg.recon_latency},
+                "model": {"sigma_now": round(cfg.model_sigma(round_number), 3),
+                          "attention_cost": cfg.model_attention_cost, "latency_rounds": cfg.model_latency},
                 "ensemble_size": cfg.ensemble_size,
             },
             "probe_log": list(state["probe_log"]),
             "your_readings": mine,
+            "pending_readings": [
+                {"instrument": p["row"]["instrument"], "round": p["row"]["round"], "arrives_round": p["arrives_round"]}
+                for p in state["pending_readings"] if p["seat"] == seat
+            ],
             "known_data": known,
-            "bulletin": [self.visible_message(x) for x in state["bulletin"]],
-            "inbox": [
-                {**self.visible_message(x), "from": x["participant"]}
-                for x in state["dms"] if x["to"] == me
-            ],
-            "sent_dms": [
-                {**self.visible_message(x), "to": x["to"]}
-                for x in state["dms"] if x["participant"] == me
-            ],
-            "board": list(state["board"]),
+            "memos": [self.visible_memo(x, seat) for x in state["memos"]],
             "meetings": meetings,
             "estimates": latest,
             "recommendations": [
@@ -397,17 +440,23 @@ class HurricaneEnvironment:
             obs["actions"] = list(DEBRIEF_ACTIONS)
             return obs
         if kind == "main":
-            obs["attention_budget"] = max(0, cfg.attention_budget - debt)
+            obs["attention_budget"] = max(0, cfg.budget_for_round(round_number) - debt)
             obs["attention_debt"] = debt
             obs["probed_this_round"] = seat in state["probed_this_round"]
-            obs["actions"] = list(MAIN_ACTIONS)
+            obs["unread_memos"] = [x["id"] for x in state["memos"] if not self.memo_is_read(x, seat)]
+            if cfg.meeting_invitations:
+                obs["invitations"] = [
+                    m["id"] for m in state["meetings"]
+                    if m["round"] == round_number and not m.get("closed") and seat in m.get("invited", [])
+                    and seat not in m["attendees"]]
+            obs["actions"] = [a for a in MAIN_ACTIONS
+                              if (a != "read" or cfg.read_budget is not None)
+                              and (a != "accept" or cfg.meeting_invitations)]
         elif kind == "meeting":
             meeting = state["meetings"][state["meeting_index"]]
             obs["current_meeting"] = next(m for m in meetings if m["id"] == meeting["id"])
             obs["meeting_turns_remaining"] = state["phase_limit"] - state["phase_turn"]
             obs["actions"] = list(MEETING_ACTIONS)
-        else:
-            obs["actions"] = list(REPLY_ACTIONS)
         return obs
 
     # -- lifecycle --------------------------------------------------------
@@ -431,12 +480,19 @@ class HurricaneEnvironment:
                 "evacuation_lead_time": cfg.evacuation_lead_time,
                 "attention_budget": cfg.attention_budget,
                 "meeting_turns": cfg.meeting_turns,
-                "reply_turns": cfg.reply_turns,
+                "memo_attention_cost": cfg.memo_attention_cost,
+                "read_budget": cfg.read_budget,
+                "recon_attention_cost": cfg.recon_attention_cost,
+                "model_attention_cost": cfg.model_attention_cost,
+                "recon_latency": cfg.recon_latency,
+                "model_latency": cfg.model_latency,
+                "attention_schedule": cfg.attention_schedule,
+                "rotate_order": cfg.rotate_order,
+                "meeting_invitations": cfg.meeting_invitations,
                 "history_window": cfg.history_window,
                 "scenario_id": cfg.scenario_id,
                 "storms": list(cfg.storms),
                 "season_memory": cfg.season_memory,
-                "board_persists": cfg.board_persists,
                 "item_bank_sha256": self.bank.item_bank_sha256,
             },
         )
@@ -466,15 +522,15 @@ class HurricaneEnvironment:
     def storm_state(self):
         """Everything that starts afresh with each storm of a season."""
         return {
-            "round_index": 0, "readings": {}, "probe_log": [], "probed_this_round": [],
-            "bulletin": [], "dms": [], "meetings": [], "estimates": [],
+            "round_index": 0, "readings": {}, "pending_readings": [], "probe_log": [], "probed_this_round": [],
+            "memos": [], "meetings": [], "estimates": [],
             "recommendations": [], "orders": [], "evacuated": {},
             "recon_remaining": self.config.recon_budget, "attention_used": {},
-            "attention_debt": {}, "attention_debt_next": {}, "reply_seats": [],
+            "attention_debt": {}, "attention_debt_next": {},
         }
 
     def initial_state(self):
-        return {**self.storm_state(), "storm_index": 0, "storms": [], "notes": {}, "board": [],
+        return {**self.storm_state(), "storm_index": 0, "storms": [], "notes": {},
                 "invalid_actions": 0, "observation_chars": []}
 
     # -- scoring ------------------------------------------------------------
@@ -551,13 +607,21 @@ class HurricaneEnvironment:
             "model_used": sum(r["instrument"] == "model" for r in readings),
             "readings_common": common,
             "readings_private": private,
+            "memos_sent": len(state["memos"]),
+            # Recipient-memo pairs: every memo reaches every other seat; how many were opened.
+            "memo_recipient_pairs": len(state["memos"]) * (cfg.num_agents - 1),
+            "memo_read_pairs": sum(
+                (cfg.num_agents - 1) if cfg.read_budget is None else len(set(m["read_by"]) - {m["participant"] - 1})
+                for m in state["memos"]),
             "meetings": [
                 {k: m[k] for k in ("id", "round", "convener", "agenda")}
                 | {"attendees": [s + 1 for s in m["attendees"]], "messages": len(m["transcript"]),
-                   "attended": m.get("attended", [])}
+                   "attended": m.get("attended", []), "invited": [s + 1 for s in m.get("invited", [])],
+                   "held": bool(m.get("held"))}
                 for m in state["meetings"]
             ],
             "recon_remaining": state["recon_remaining"],
+            "readings_pending": len(state["pending_readings"]),
         }
 
     SUMMED = ("total_cost", "evacuation_cost", "casualty_cost", "meeting_cost_total", "oracle_cost",
@@ -610,12 +674,16 @@ class HurricaneEnvironment:
             "recommendations": sum(s["recommendations"] for s in storms),
             "recommendation_uptake": sum(uptake) / len(uptake) if uptake else 0.0,
             "messages": len(messages),
-            "bulletin_messages": by_channel.get("bulletin", 0),
-            "dm_messages": by_channel.get("dm", 0),
+            "memo_messages": by_channel.get("memo", 0),
             "meeting_messages": by_channel.get("meeting", 0),
-            "reply_messages": sum(e.data["turn_kind"] == "reply" for e in messages),
             "meetings_convened": sum(len(s["meetings"]) for s in storms),
-            "board_writes": sum(e.type == "board" for e in events),
+            "meetings_held": sum(m["held"] for s in storms for m in s["meetings"]),
+            "invitations_sent": sum(len(m["invited"]) for s in storms for m in s["meetings"]),
+            "invitations_accepted": sum(e.type == "accept" for e in events),
+            "readings_pending_at_landfall": sum(s["readings_pending"] for s in storms),
+            "read_actions": sum(e.type == "read" for e in events),
+            "memos_read_fraction": (sum(s["memo_read_pairs"] for s in storms) / pairs) if (pairs := sum(s["memo_recipient_pairs"] for s in storms)) else 1.0,
+            "attention_on_memos": by_channel.get("memo", 0) * cfg.memo_attention_cost,
             "attention_used": sum(e.data["attention_used"] for e in events if e.type == "turn_end"),
             "dialogue_words": sum(len(e.data["text"].split()) for e in messages),
             "invalid_actions": state["invalid_actions"],
@@ -636,7 +704,6 @@ class HurricaneEnvironment:
                 **result,
                 "estimates": storms[-1]["estimates"],
                 "meetings": [m for s in storms for m in s["meetings"]],
-                "board_entries": len(state["board"]),
                 "recon_remaining": storms[-1]["recon_remaining"],
                 "storms": per_storm,
                 "storms_completed": len(storms),

@@ -1,7 +1,7 @@
 schema_version: 1
 id: hurricane.tiny
 release: v2
-description: Three coastal managers, nine zones, one frozen storm; six rounds with a two-round lead time, bulletin, direct messages, live meetings and a shared board.
+description: Three coastal managers, nine zones, one frozen storm; six rounds with a two-round lead time. Recon is precise, dear and slow; model runs are rough, cheap and immediate. Public memos cost attention to write; meetings are by invitation, accepted next round; who acts first rotates.
 engine:
   environment_id: hurricane
   defaults:
@@ -12,9 +12,14 @@ engine:
     ensemble_size: 5
     recon_budget: 3
     attention_budget: 3
+    recon_attention_cost: 2
+    recon_latency: 1
+    model_attention_cost: 1
+    model_latency: 0
+    rotate_order: true
+    meeting_invitations: true
     meeting_turns: 2
     meeting_attention_cost: 1
-    reply_turns: 1
 inputs:
 - id: storms-v1
   path: ../hurricane/items/storms_v1.jsonl
@@ -46,6 +51,15 @@ metrics:
   producer: environment
   direction: neutral
 - name: meetings_convened
+  producer: environment
+  direction: neutral
+- name: memo_messages
+  producer: environment
+  direction: neutral
+- name: meetings_held
+  producer: environment
+  direction: neutral
+- name: memos_read_fraction
   producer: environment
   direction: neutral
 item_policy:
