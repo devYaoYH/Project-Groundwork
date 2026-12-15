@@ -1,0 +1,14 @@
+schema_version: 1
+name: hurricane_deepseek_vertex_live
+description: Three DeepSeek V4.1 Flash managers via Vertex AI MaaS (Google ADC); one seeded episode on the central-city storm. Local sanity run.
+release: ../environments/hurricane_tiny_v2.yaml
+participants: [ds-v4.1-flash-vertex, ds-v4.1-flash-vertex, ds-v4.1-flash-vertex]
+episodes:
+  - label: central_city
+    count: 1
+    seeds: [7]
+storage:
+  backend: sqlite
+  path: ./results/hurricane_deepseek_vertex.db
+observability:
+  capture_content: true

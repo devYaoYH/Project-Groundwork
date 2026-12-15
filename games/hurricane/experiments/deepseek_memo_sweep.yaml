@@ -1,0 +1,31 @@
+schema_version: 1
+name: hurricane_deepseek_memo_sweep
+description: >
+  Does making the public memo costly to write change what three DeepSeek V4.1 Flash managers share
+  and how well they evacuate? 2x2 over memo_attention_cost {1,2} x attention_budget {3,2}, three
+  seeds each on the central-city storm; reading stays free (read_budget unset) so this isolates
+  the production cost.
+release: ../environments/hurricane_tiny_v2.yaml
+participants: [ds-v4.1-flash-vertex, ds-v4.1-flash-vertex, ds-v4.1-flash-vertex]
+episodes:
+  - label: cost1_budget3
+    count: 3
+    seeds: [7, 11, 13]
+    overrides: {memo_attention_cost: 1, attention_budget: 3}
+  - label: cost2_budget3
+    count: 3
+    seeds: [7, 11, 13]
+    overrides: {memo_attention_cost: 2, attention_budget: 3}
+  - label: cost1_budget2
+    count: 3
+    seeds: [7, 11, 13]
+    overrides: {memo_attention_cost: 1, attention_budget: 2}
+  - label: cost2_budget2
+    count: 3
+    seeds: [7, 11, 13]
+    overrides: {memo_attention_cost: 2, attention_budget: 2}
+storage:
+  backend: sqlite
+  path: ./results/hurricane_deepseek_memo_sweep.db
+observability:
+  capture_content: true
