@@ -43,14 +43,16 @@ Two instruments estimate the landfall zone. Each returns an **ensemble** of
   the final round (default 1.0).
 
 Instruments also differ in **effort** and **time**: a probe costs
-`recon_attention_cost` or `model_attention_cost` actions (default 1 each) and
+`recon_attention_cost` or `model_attention_cost` actions (engine default 1 each) and
 its ensemble reaches the prober after `recon_latency` or `model_latency`
-rounds (default 0: within the turn). A delayed ensemble is listed under the
+rounds (engine default 0: within the turn). A delayed ensemble is listed under the
 prober's `pending_readings` with its arrival round, lands in `your_readings` at
 the start of that round (`reading_arrived`, private), and is keyed by the round
 it was probed. The probe itself is public in `probe_log` immediately. The
-shipped release makes recon precise, dear and slow (cost 2, one round) and the
-model rough, cheap and immediate.
+release environment `environments/hurricane_tiny_v2.yaml` overrides these
+defaults to make recon precise, dear and slow (`recon_attention_cost: 2`,
+`recon_latency: 1`) and the model rough, cheap and immediate
+(`model_attention_cost: 1`, `model_latency: 0`).
 
 Ensembles are drawn from a generator seeded by `(seed, round, seat, instrument)`
 so a given probe returns the same reading regardless of what else happened in
@@ -238,7 +240,8 @@ manager's undisclosed readings, the body or attached data of a memo it has not
 read, or the transcript of a meeting it did not attend. Researcher traces record private observations,
 probe results and private messages with `visibility: private` and explicit
 `to_agents`; this does not expose them to another seat. Registrations carry
-role, seat, name and `history_window` only.
+role, participant number, seat name, `history_window` and `season_memory`
+only.
 
 ## Agents
 
@@ -276,12 +279,10 @@ before writing the memo. When no round is effective, they hold.
   speaking pays no attention cost.
 - A colleague in `convene.participants` is the 1-based participant number (as
   an integer or a numeric string) or the exact seat name listed in the
-  observation's `participants`; nothing else is guessed. Live model seats
-  wrote `"to": "manager_1"` and every message was rejected before this.
+  observation's `participants`; nothing else is guessed.
 - An empty `recommend` list on a memo or meeting turn means no
   recommendation and the message commits; a non-empty list with an unknown or
-  repeated zone rejects the message. (Live Haiku runs posted `recommend: []`
-  and lost the whole post, including its `share`, before this call was made.)
+  repeated zone rejects the message.
 - Orders in the final `evacuation_lead_time` rounds are accepted and charged
   rather than rejected, because a too-late order is a real decision outcome.
 - Scenario populations, radius and landfall are frozen bank rows selected by
